@@ -36,19 +36,31 @@ def token():
                    form, content_type="application/x-www-form-urlencoded")[2]["access_token"]
 
 
-def main():
-    for attempt in range(60):
-        try:
-            access = token()
-            break
-        except (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout,
-                http.client.HTTPException):
-            if attempt == 59:
-                raise
-            time.sleep(2)
+FIXTURE_USERNAMES = ("oryva-role-test", "oryva-nonmaster-test")
 
-    role = request(f"/admin/realms/{REALM}/roles/master", token=access)[2]
-    assert role["name"] == "master" and role["id"]
+
+def assert_clean_fixture(access):
+    for username in FIXTURE_USERNAMES:
+        users = request(f"/admin/realms/{REALM}/users?username={username}&exact=true", token=access)[2]
+        assert users == [], f"Unexpected existing role-mapping fixture identity: {username}"
+    members = request(f"/admin/realms/{REALM}/roles/master/users", token=access)[2]
+    assert members == [], "Role-mapping test requires an isolated realm with no master members"
+
+
+def cleanup_fixture(access):
+    # Called only after assert_clean_fixture succeeds, so these exact test names
+    # cannot refer to pre-existing identities. Tests run serially on a fresh CI realm.
+    for username in FIXTURE_USERNAMES:
+        users = request(f"/admin/realms/{REALM}/users?username={username}&exact=true", token=access)[2]
+        assert len(users) <= 1, "Ambiguous role-mapping fixture identity"
+        for user in users:
+            assert user["username"] == username
+            status, _, _ = request(f"/admin/realms/{REALM}/users/{user['id']}", "DELETE", token=access)
+            assert status == 204
+    assert_clean_fixture(access)
+
+
+def exercise_mapping(access, role):
     username = "oryva-role-test"
     status, _, _ = request(f"/admin/realms/{REALM}/users", "POST",
                            json.dumps({"username": username, "enabled": False}).encode(), access)
@@ -92,6 +104,27 @@ def main():
         f"/admin/realms/{REALM}/users/{other[0]['id']}/role-mappings/realm", token=access)[2]
     assert all(item["id"] != role["id"] for item in other_roles)
     print("PASS: Keycloak role mapping, enablement, retry and unrelated identity isolation")
+
+
+def main():
+    for attempt in range(60):
+        try:
+            access = token()
+            break
+        except (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout,
+                http.client.HTTPException):
+            if attempt == 59:
+                raise
+            time.sleep(2)
+
+    role = request(f"/admin/realms/{REALM}/roles/master", token=access)[2]
+    assert role["name"] == "master" and role["id"]
+    assert_clean_fixture(access)
+    try:
+        exercise_mapping(access, role)
+    finally:
+        cleanup_fixture(access)
+    print("PASS: role-mapping fixture users and master membership removed before subsequent E2E tests")
 
 
 if __name__ == "__main__":
