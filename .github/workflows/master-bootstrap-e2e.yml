@@ -1,5 +1,6 @@
 name: M1 full-stack master bootstrap E2E
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
   push:
@@ -31,6 +32,8 @@ jobs:
       ORYVA_TEST_CLIENT_SECRET: ci-e2e-secret-only-not-production
     steps:
       - uses: actions/checkout@v4
+      - name: Validate reusable role-mapping fixture lifecycle
+        run: python3 -m unittest discover -s tests/workflow -p 'test_keycloak_role_fixture.py' -v
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
@@ -78,6 +81,8 @@ jobs:
           else:
               raise SystemExit("Keycloak did not become ready")
           PY
+      - name: Run Keycloak role mapping integration on the fresh shared instance
+        run: python3 tests/integration/keycloak_master_role_mapping.py
       - name: Validate effective Keycloak ownership profile and disabled marker persistence
         run: python tests/integration/keycloak_user_profile_e2e.py
       - name: Verify disabled-account enrollment remains fail-closed
